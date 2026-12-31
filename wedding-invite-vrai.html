@@ -111,9 +111,9 @@ a{color:#8a3a1c}a:hover{color:#5a1f10}
 /* page 1 scroll cue: bottom centre, a bouncing upward chevron over a short invitation; fades with page 1's text */
 .inv-cue{position:absolute;left:50%;bottom:calc(5 * var(--v) + env(safe-area-inset-bottom, 0px));z-index:1;transform:translateX(-50%);opacity:var(--inv-t1,1);text-decoration:none;-webkit-tap-highlight-color:transparent}
 .inv-cue-inner{display:flex;flex-direction:column;align-items:center;gap:calc(1.2 * var(--u));white-space:nowrap}
-.inv-cue-btn{display:flex;align-items:center;justify-content:center;width:calc(9 * var(--u));height:calc(9 * var(--u));border-radius:50%;background:#7a2a14;border:1px solid rgba(232,196,120,.7);box-shadow:0 calc(0.8 * var(--u)) calc(2.4 * var(--u)) rgba(70,25,8,.35);animation:inv-bounce-up 1.6s cubic-bezier(.45,0,.55,1) infinite}
-.inv-cue-chev{display:block;width:calc(4.2 * var(--u));height:calc(2.4 * var(--u));margin-top:calc(-0.4 * var(--u))}
-.inv-cue-text{font-family:'Alice',Georgia,serif;font-size:calc(3 * var(--fs));font-style:italic;letter-spacing:.06em;color:#6b1d12;opacity:.85;text-shadow:0 0 10px rgba(255,244,222,.95),0 0 3px rgba(255,244,222,.9)}
+.inv-cue-btn{display:flex;align-items:center;justify-content:center;width:calc(12.5 * var(--u));height:calc(12.5 * var(--u));border-radius:50%;background:#7a2a14;border:1px solid rgba(232,196,120,.7);box-shadow:0 calc(0.8 * var(--u)) calc(2.4 * var(--u)) rgba(70,25,8,.35);animation:inv-bounce-up 1.6s cubic-bezier(.45,0,.55,1) infinite}
+.inv-cue-chev{display:block;width:calc(6 * var(--u));height:calc(3.4 * var(--u));margin-top:calc(-0.4 * var(--u))}
+.inv-cue-text{font-family:'Alice',Georgia,serif;font-size:calc(4.2 * var(--fs));font-style:italic;letter-spacing:.04em;color:#6b1d12;text-shadow:0 0 2px #fff4de,0 0 4px #fff4de,0 0 8px #fff4de,0 0 14px #fff4de,0 0 20px rgba(255,244,222,.9)}
 /* page 1 venue: the name and a small hint below it form one link to the map */
 .inv-venue{display:flex;flex-direction:column;align-items:center;color:inherit;text-decoration:none;-webkit-tap-highlight-color:transparent}
 .inv-venue:hover{color:inherit}
@@ -144,7 +144,7 @@ a{color:#8a3a1c}a:hover{color:#5a1f10}
 </helmet>
 <div class="inv-root" style="width: 100%; display: flex; justify-content: center; align-items: center; background: #e9d6b4; font-family: 'Alice', Georgia, serif; color: #5a1f10; overflow: hidden">
 <div class="inv-phone" style="position: relative; overflow: hidden; background: #f3e2c4">
-<div class="inv-scroll" onScroll="{{onScroll}}" style="width: 100%; height: 100%">
+<div class="inv-scroll" onScroll="{{onScroll}}" onClick="{{onTap}}" style="width: 100%; height: 100%">
 <div id="inv-p1" class="inv-snap" aria-hidden="true" style="top: 0"></div>
 <div id="inv-p2" class="inv-snap" aria-hidden="true" style="top: 100%"></div>
 <div id="inv-p3" class="inv-snap" aria-hidden="true" style="top: 200%"></div>
@@ -267,7 +267,7 @@ a{color:#8a3a1c}a:hover{color:#5a1f10}
 <span class="inv-info-main">Kerala Savaari App</span>
 </div>
 <div class="inv-info-card inv-info-wide">
-<h2 class="inv-head">Places to Visit</h2>
+<h2 class="inv-head">Explore Nearby</h2>
 <div class="inv-divider" aria-hidden="true"></div>
 <ul class="inv-info-list">
 <li>Adiyogi, Coimbatore</li>
@@ -326,6 +326,7 @@ class Component extends DCLogic {
     setTimeout(() => document.querySelectorAll('.inv-phone img').forEach((img) => { if (img.decode) img.decode().catch(() => {}); }), 0);
     this._setupAudio();
     this._holdPage1();
+    if (el) this._setupLoop(el);
   }
   componentWillUnmount() {
     window.removeEventListener('resize', this._sync);
@@ -408,6 +409,82 @@ class Component extends DCLogic {
     else a.pause();
     this.setState({ audioOn: this._audioWanted });
   }
+  // A tap anywhere on a page goes to the next one (from the last page, back to the first), for guests who don't know to swipe.
+  // Links and buttons keep their own action. Taps during a page change are ignored, so a double tap moves one page.
+  _tapNext(e) {
+    const t = e.currentTarget;
+    if (!t || !t.clientHeight || this.state.cover !== 'gone' || this._raf || this._looping) return;
+    if (e.target.closest && e.target.closest('a, button')) return;
+    const now = performance.now();
+    if (now - (this._lastTap || 0) < 700) return;
+    this._lastTap = now;
+    const next = Math.round(t.scrollTop / t.clientHeight) + 1;
+    if (next > 3) { this._loopToStart(t); return; }
+    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    t.scrollTo({ top: next * t.clientHeight, behavior: reduced ? 'auto' : 'smooth' });
+  }
+  // On the last page there is nothing left to scroll, so an upward swipe (or a scroll down with a mouse or trackpad)
+  // is picked up here and goes back to page 1. The gesture must begin once page 4 has settled, so the swipe
+  // that brought the guest to page 4 never carries on to page 1.
+  _setupLoop(t) {
+    const atEnd = () => this.state.cover === 'gone' && !this._raf && !this._looping && t.clientHeight > 0
+      && t.scrollTop >= t.scrollHeight - t.clientHeight - 2;
+    let start = null, lastWheel = 0, wheelOk = false;
+    t.addEventListener('touchstart', (e) => {
+      start = e.touches.length === 1 && atEnd() ? [e.touches[0].clientX, e.touches[0].clientY] : null;
+    }, { passive: true });
+    t.addEventListener('touchmove', (e) => {
+      if (!start) return;
+      const up = start[1] - e.touches[0].clientY, side = Math.abs(start[0] - e.touches[0].clientX);
+      if (up > 40 && up > side * 1.5 && atEnd()) { start = null; this._loopToStart(t); }
+    }, { passive: true });
+    t.addEventListener('wheel', (e) => {
+      const now = performance.now();
+      if (now - lastWheel > 250) wheelOk = atEnd(); // a new gesture, not the tail of the previous one
+      lastWheel = now;
+      if (wheelOk && e.deltaY > 0 && atEnd()) { wheelOk = false; this._loopToStart(t); }
+    }, { passive: true });
+  }
+  // page 4 -> 1: the camera pulls back. The beach shrinks away and fades while page 1's picture zooms out from its
+  // temple doorway behind it; page 1's text then plays its entrance.
+  _loopToStart(t) {
+    if (this._looping) return;
+    const p4 = t.querySelector('.inv-p4');
+    const finish = () => {
+      t.scrollTop = 0;
+      this.applyTransition(t);
+    };
+    if (!p4 || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) { finish(); return; }
+    const LOOP_SECONDS = 1.6;
+    this._looping = true;
+    this._el = t;
+    this._dir4 = 1;
+    this._t1 = this._o2 = this._t2 = this._o3 = this._t3 = 0; // only page 1's picture is left behind page 4
+    t.style.overflowY = 'hidden';                             // no scrolling until the camera has settled
+    p4.style.transformOrigin = '50% 55%';
+    let last = performance.now(), k = 0;
+    const frame = (now) => {
+      k = Math.min(1, k + Math.min(0.05, Math.max(0, (now - last) / 1000)) / LOOP_SECONDS);
+      last = now;
+      const out = 1 - Math.pow(1 - k, 3);
+      this._shown = 0.65 * (1 - this._step(0, 1, k));
+      this._paint();
+      // _paint has set page 4 for a guest on page 1 (invisible): show it on its way out instead
+      t.style.setProperty('--inv-zoom4', '1');
+      t.style.setProperty('--inv-o4', (1 - this._step(0.05, 0.6, k)).toFixed(4));
+      p4.style.transform = 'scale(' + (1 - 0.45 * out).toFixed(4) + ')';
+      p4.style.borderRadius = (24 * out).toFixed(1) + 'px';
+      if (k < 1) { requestAnimationFrame(frame); return; }
+      this._shown = this._target = 0;
+      this._t4 = 0;
+      this._paint();
+      p4.style.transform = p4.style.transformOrigin = p4.style.borderRadius = '';
+      t.style.overflowY = '';
+      this._looping = false;
+      finish();
+    };
+    requestAnimationFrame(frame);
+  }
   // Scroll transitions:
   //   page 1 -> 2: page 1 text fades, camera pushes into the temple doorway, page 2 dissolves in.
   //   page 2 -> 3: page 2 text fades, camera moves down the corridor to its bright exit, page 3 dissolves in.
@@ -418,6 +495,7 @@ class Component extends DCLogic {
   // The scroll position sets a target (0 = page 1 … 3 = page 4). The visuals move toward it
   // no faster than one page-change per TRANSITION_SECONDS, so a quick flick still plays at this pace.
   applyTransition(t, instant) {
+    if (this._looping) return; // page 4 -> 1 runs its own animation
     const H = t.clientHeight;
     if (!H) return;
     this._el = t;
@@ -654,6 +732,7 @@ class Component extends DCLogic {
           : this.state.cover === 'opening' ? 'opacity:0;transform:scale(1.08);pointer-events:none' : 'opacity:1'
       },
       openCover: () => this._openCover(),
+      onTap: (e) => this._tapNext(e),
       onScroll: (e) => {
         const t = e.currentTarget;
         if (!t || !t.clientHeight) return;
